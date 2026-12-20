@@ -64,23 +64,31 @@ final class Store {
         return id * 8 + slot;
     }
 
+    /** Folder where the app saves its Instagram slides; kept out of the mosaic. */
+    static final String OUT_DIR = "Pictures/Mosaic";
+
     /** All photos on the phone, oldest first. */
     static ArrayList<Photo> query(ContentResolver cr) {
         ArrayList<Photo> out = new ArrayList<>();
         Uri coll = MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-        String[] proj = {"_id", "datetaken", "date_added", "date_modified"};
-        try (Cursor c = cr.query(coll, proj, null, null, null)) {
+        String[] proj = {"_id", "datetaken", "date_added", "date_modified", "_display_name", "bucket_display_name"};
+        String sel = "(relative_path IS NULL OR relative_path NOT LIKE ?)";
+        String[] args = {OUT_DIR + "%"};
+        try (Cursor c = cr.query(coll, proj, sel, args, null)) {
             if (c == null) return out;
             int ci = c.getColumnIndexOrThrow("_id");
             int ct = c.getColumnIndexOrThrow("datetaken");
             int ca = c.getColumnIndexOrThrow("date_added");
             int cm = c.getColumnIndexOrThrow("date_modified");
+            int cn = c.getColumnIndexOrThrow("_display_name");
+            int cb = c.getColumnIndexOrThrow("bucket_display_name");
             while (c.moveToNext()) {
                 long id = c.getLong(ci);
-                long t = c.isNull(ct) ? 0 : c.getLong(ct);
-                if (t <= 0) t = c.getLong(ca) * 1000L;
-                if (t <= 0) t = c.getLong(cm) * 1000L;
-                out.add(new Photo(id, t, ContentUris.withAppendedId(coll, id)));
+                long taken = c.isNull(ct) ? 0 : c.getLong(ct);
+                long added = c.getLong(ca) * 1000L, mod = c.getLong(cm) * 1000L;
+                String name = c.isNull(cn) ? "" : c.getString(cn);
+                String album = c.isNull(cb) ? "Other" : c.getString(cb);
+                out.add(new Photo(id, Dates.best(taken, added, mod, name), ContentUris.withAppendedId(coll, id), album));
             }
         } catch (Exception e) {
             // permission revoked mid-query or provider hiccup: show what we have

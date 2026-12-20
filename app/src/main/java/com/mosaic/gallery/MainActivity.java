@@ -2,6 +2,8 @@ package com.mosaic.gallery;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.os.Parcelable;
+import android.text.InputType;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -19,7 +21,11 @@ import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.inputmethod.InputMethodManager;
+import android.view.WindowInsets;
+import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -45,6 +51,10 @@ public class MainActivity extends Activity implements MosaicView.Listener, Pager
     private FrameLayout root, viewer;
     private LinearLayout top, vtop, perm;
     private TextView title, sub, vtitle, vsub, banner, permBtn;
+    private FrameLayout sheetLayer;
+    private LinearLayout sheetCard;
+    private int insetIme;
+    private boolean making;
 
     private ArrayList<Photo> photos = new ArrayList<>();
     private final Handler h = new Handler(Looper.getMainLooper());
@@ -106,13 +116,34 @@ public class MainActivity extends Activity implements MosaicView.Listener, Pager
         top.setOrientation(LinearLayout.VERTICAL);
         int bg = col(R.color.bg);
         top.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{(bg & 0x00FFFFFF) | 0xF2000000, (bg & 0x00FFFFFF) | 0xB3000000, bg & 0x00FFFFFF}));
+                new int[]{(bg & 0x00FFFFFF) | 0xF5000000, (bg & 0x00FFFFFF) | 0xCC000000, bg & 0x00FFFFFF}));
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        int shadow = (bg & 0x00FFFFFF) | 0xCC000000;
         title = text(32, col(R.color.label), true);
         title.setLetterSpacing(-0.01f);
         title.setText("Library");
-        sub = text(15, col(R.color.label2), false);
-        top.addView(title);
-        top.addView(sub);
+        title.setShadowLayer(10 * dp, 0, 0, shadow);
+        sub = text(15, col(R.color.label), false);
+        sub.setAlpha(0.8f);
+        sub.setShadowLayer(8 * dp, 0, 0, shadow);
+        titles.addView(title);
+        titles.addView(sub);
+        head.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView post = text(15, col(R.color.label), true);
+        post.setText("Post");
+        post.setGravity(Gravity.CENTER);
+        post.setBackground(pill(col(R.color.chip), 17 * dp));
+        post.setPadding((int) (16 * dp), 0, (int) (16 * dp), 0);
+        post.setOnClickListener(v -> openPost());
+        post.setContentDescription("Make Instagram slides");
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(-2, (int) (34 * dp));
+        pl.leftMargin = (int) (12 * dp);
+        head.addView(post, pl);
+        top.addView(head);
         root.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         banner = text(14, col(R.color.label), false);
@@ -224,6 +255,7 @@ public class MainActivity extends Activity implements MosaicView.Listener, Pager
         root.setOnApplyWindowInsetsListener((v, ins) -> {
             insetTop = ins.getSystemWindowInsetTop();
             insetBottom = ins.getSystemWindowInsetBottom();
+            insetIme = Build.VERSION.SDK_INT >= 30 ? ins.getInsets(WindowInsets.Type.ime()).bottom : insetBottom;
             applyInsets();
             return ins;
         });
@@ -232,7 +264,7 @@ public class MainActivity extends Activity implements MosaicView.Listener, Pager
 
     private void applyInsets() {
         int d8 = (int) (8 * dp), d20 = (int) (20 * dp);
-        top.setPadding(d20, insetTop + d8, d20, (int) (26 * dp));
+        top.setPadding(d20, insetTop + d8, d20, (int) (40 * dp));
         vtop.setPadding((int) (12 * dp), insetTop + (int) (6 * dp), (int) (12 * dp), (int) (14 * dp));
         FrameLayout.LayoutParams sp = (FrameLayout.LayoutParams) seg.getLayoutParams();
         sp.bottomMargin = insetBottom + (int) (18 * dp);
@@ -241,6 +273,7 @@ public class MainActivity extends Activity implements MosaicView.Listener, Pager
         bp.bottomMargin = insetBottom + (int) (18 * dp) + (int) (38 * dp) + (int) (12 * dp);
         bp.leftMargin = bp.rightMargin = d20;
         banner.setLayoutParams(bp);
+        if (sheetCard != null) sheetCard.setPadding(d20, (int) (14 * dp), d20, Math.max(insetBottom, insetIme) + d20);
     }
 
     /* ---------------- permission ---------------- */
@@ -437,8 +470,201 @@ public class MainActivity extends Activity implements MosaicView.Listener, Pager
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        if (viewer.getVisibility() == View.VISIBLE) closeViewer();
+        if (sheetLayer != null) closeSheet();
+        else if (viewer.getVisibility() == View.VISIBLE) closeViewer();
         else super.onBackPressed();
+    }
+
+    /* ---------------- bottom sheet ---------------- */
+
+    private LinearLayout openSheet(String heading) {
+        closeSheet();
+        sheetLayer = new FrameLayout(this);
+        sheetLayer.setBackgroundColor(0x66000000);
+        sheetLayer.setOnClickListener(v -> { if (!making) closeSheet(); });
+
+        sheetCard = new LinearLayout(this);
+        sheetCard.setOrientation(LinearLayout.VERTICAL);
+        sheetCard.setClickable(true);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(col(R.color.sheet));
+        float r = 16 * dp;
+        g.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        sheetCard.setBackground(g);
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = text(20, col(R.color.label), true);
+        t.setText(heading);
+        head.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView done = text(17, col(R.color.blue), true);
+        done.setText("Done");
+        done.setPadding((int) (12 * dp), (int) (8 * dp), 0, (int) (8 * dp));
+        done.setOnClickListener(v -> { if (!making) closeSheet(); });
+        head.addView(done);
+        sheetCard.addView(head);
+
+        ScrollView sv = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(body);
+        sheetCard.addView(sv, new LinearLayout.LayoutParams(-1, -2));
+
+        sheetLayer.addView(sheetCard, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        root.addView(sheetLayer, new FrameLayout.LayoutParams(-1, -1));
+        applyInsets();
+        sheetCard.setTranslationY(600 * dp);
+        sheetCard.animate().translationY(0).setDuration(260).start();
+        return body;
+    }
+
+    private void closeSheet() {
+        if (sheetLayer == null) return;
+        hideKeyboard();
+        final FrameLayout layer = sheetLayer;
+        sheetLayer = null;
+        sheetCard = null;
+        layer.animate().alpha(0f).setDuration(180).withEndAction(() -> root.removeView(layer)).start();
+    }
+
+    private void hideKeyboard() {
+        InputMethodManager im = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (im != null) im.hideSoftInputFromWindow(root.getWindowToken(), 0);
+    }
+
+    private TextView body(LinearLayout parent, String s, int color, float sp, int topMarginDp) {
+        TextView t = text(sp, color, false);
+        t.setSingleLine(false);
+        t.setLineSpacing(0, 1.15f);
+        t.setText(s);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = (int) (topMarginDp * dp);
+        parent.addView(t, lp);
+        return t;
+    }
+
+    /* ---------------- Instagram slides ---------------- */
+
+    private int slides = 9;
+
+    private void openPost() {
+        final int n = photos.size();
+        if (n == 0) return;
+        LinearLayout b = openSheet("Instagram post");
+        String a = monFmt.format(new Date(photos.get(0).date)), z = monFmt.format(new Date(photos.get(n - 1).date));
+        body(b, "Turns your " + nf.format(n) + " photos (" + (a.equals(z) ? a : a + " \u2013 " + z)
+                + ") into carousel slides, oldest first. Each slide is 1080\u00D71350, Instagram's tall size.",
+                col(R.color.label2), 15, 6);
+
+        body(b, "CAPTION ON SLIDE 1", col(R.color.label2), 12, 20);
+        final EditText cap = new EditText(this);
+        cap.setHint("semester dump");
+        cap.setSingleLine(true);
+        cap.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        cap.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        cap.setTextColor(col(R.color.label));
+        cap.setHintTextColor(col(R.color.label2));
+        cap.setBackground(pill(col(R.color.row), 12 * dp));
+        cap.setPadding((int) (14 * dp), 0, (int) (14 * dp), 0);
+        String saved = getSharedPreferences("m", MODE_PRIVATE).getString("caption", "");
+        cap.setText(saved);
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, (int) (48 * dp));
+        cl.topMargin = (int) (6 * dp);
+        b.addView(cap, cl);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(pill(col(R.color.row), 12 * dp));
+        row.setPadding((int) (14 * dp), 0, (int) (8 * dp), 0);
+        TextView lab = text(17, col(R.color.label), false);
+        lab.setText("Slides");
+        row.addView(lab, new LinearLayout.LayoutParams(0, -2, 1));
+        final TextView count = text(17, col(R.color.label), true);
+        count.setGravity(Gravity.CENTER);
+        slides = Math.max(1, Math.min(slides, Math.min(20, n)));
+        count.setText(String.valueOf(slides));
+        final TextView minus = stepper("\u2212"), plus = stepper("+");
+        row.addView(minus, new LinearLayout.LayoutParams((int) (44 * dp), (int) (36 * dp)));
+        row.addView(count, new LinearLayout.LayoutParams((int) (44 * dp), -2));
+        row.addView(plus, new LinearLayout.LayoutParams((int) (44 * dp), (int) (36 * dp)));
+        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, (int) (52 * dp));
+        rl.topMargin = (int) (12 * dp);
+        b.addView(row, rl);
+        body(b, "Instagram allows up to 20. About " + nf.format(Math.max(1, n / slides)) + " photos per slide right now.",
+                col(R.color.label2), 13, 6);
+        final TextView hint = (TextView) b.getChildAt(b.getChildCount() - 1);
+        View.OnClickListener upd = v -> hint.setText("Instagram allows up to 20. About " + nf.format(Math.max(1, n / slides)) + " photos per slide right now.");
+        minus.setOnClickListener(v -> { slides = Math.max(1, slides - 1); count.setText(String.valueOf(slides)); upd.onClick(v); });
+        plus.setOnClickListener(v -> { slides = Math.min(Math.min(20, n), slides + 1); count.setText(String.valueOf(slides)); upd.onClick(v); });
+
+        final TextView go = text(17, 0xFFFFFFFF, true);
+        go.setGravity(Gravity.CENTER);
+        go.setText("Make Slides");
+        go.setBackground(pill(col(R.color.blue), 14 * dp));
+        LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(-1, (int) (52 * dp));
+        gl.topMargin = (int) (20 * dp);
+        b.addView(go, gl);
+        final TextView status = body(b, "", col(R.color.label2), 14, 10);
+        status.setGravity(Gravity.CENTER);
+
+        final ArrayList<Photo> list = photos;
+        go.setOnClickListener(v -> {
+            if (making) return;
+            hideKeyboard();
+            final String text = cap.getText().toString();
+            getSharedPreferences("m", MODE_PRIVATE).edit().putString("caption", text).apply();
+            making = true;
+            go.setAlpha(0.6f);
+            go.setText("Making slides\u2026");
+            final int count0 = slides;
+            new Thread(() -> {
+                ArrayList<Uri> uris = null;
+                String err = null;
+                try {
+                    uris = PostMaker.make(st, list, count0, text, (d, t) -> h.post(() ->
+                            go.setText("Making slides\u2026 " + (int) (100L * d / Math.max(1, t)) + "%")));
+                } catch (Throwable e) {
+                    err = e.getMessage();
+                }
+                final ArrayList<Uri> res = uris;
+                final String fail = err;
+                h.post(() -> {
+                    making = false;
+                    go.setAlpha(1f);
+                    if (res == null) {
+                        go.setText("Try Again");
+                        status.setText("Couldn't make the slides" + (fail != null ? ": " + fail : "."));
+                        return;
+                    }
+                    status.setText("Saved " + res.size() + " slides to your gallery, in Pictures \u203A Mosaic.");
+                    go.setText("Share to Instagram");
+                    go.setOnClickListener(x -> share(res));
+                    share(res);
+                });
+            }, "post").start();
+        });
+    }
+
+    private TextView stepper(String s) {
+        TextView t = text(20, col(R.color.blue), true);
+        t.setText(s);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(pill(col(R.color.sheet), 10 * dp));
+        return t;
+    }
+
+    private void share(ArrayList<Uri> uris) {
+        Intent i = new Intent(Intent.ACTION_SEND_MULTIPLE);
+        i.setType("image/jpeg");
+        i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, new ArrayList<Parcelable>(uris));
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivity(Intent.createChooser(i, "Share slides"));
+        } catch (Exception e) {
+            // no app can take them; they're still in the gallery
+        }
     }
 
     /* ---------------- lifecycle ---------------- */

@@ -9,5 +9,7 @@
     <color name="seg_bg">#F0E6E6EB</color>
     <color name="seg_pill">#FFFFFFFF</color>
     <color name="chip">#E6F2F2F7</color>
+    <color name="sheet">#FFF2F2F7</color>
+    <color name="row">#FFFFFFFF</color>
     <color name="icon_bg">#FFFFFFFF</color>
 </resources>

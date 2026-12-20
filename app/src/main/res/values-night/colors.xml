@@ -9,4 +9,6 @@
     <color name="seg_bg">#F02C2C2E</color>
     <color name="seg_pill">#FF636366</color>
     <color name="chip">#E62C2C2E</color>
+    <color name="sheet">#FF1C1C1E</color>
+    <color name="row">#FF2C2C2E</color>
 </resources>
